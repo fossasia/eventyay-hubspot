@@ -89,6 +89,51 @@ def test_hubspot_logs_view_all_entries(logged_in_organizer_client, organizer, ev
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("filter_type", [None, "sync"])
+def test_sync_activity_paginates_visible_entries_only(
+    logged_in_organizer_client, organizer, event, settings, filter_type
+):
+    settings.SITE_URL = "https://testserver"
+    with scope(organizer=event.organizer):
+        older, newer = (
+            SyncLog.objects.create(
+                event=event,
+                action=SyncAction.CREATE,
+                direction=SyncDirection.PUSH,
+                status=SyncStatus.SUCCESS,
+            )
+            for _ in range(2)
+        )
+        for action in (
+            SyncAction.CONNECT,
+            SyncAction.DISCONNECT,
+            SyncAction.TOKEN_REFRESH,
+            SyncAction.REFRESH_FAILED,
+        ):
+            SyncLog.objects.create(
+                event=event,
+                action=action,
+                direction=SyncDirection.PUSH,
+                status=SyncStatus.SUCCESS,
+            )
+
+    url = reverse(
+        "plugins:hubspot:logs",
+        kwargs={"organizer": organizer.slug, "event": event.slug},
+    )
+    params = {"page_size": 1}
+    if filter_type:
+        params["type"] = filter_type
+
+    for page_number, log in enumerate((newer, older), start=1):
+        response = logged_in_organizer_client.get(url, {**params, "page": page_number})
+        assert response.status_code == 200
+        assert response.context["paginator"].count == 2
+        assert [row["id"] for row in response.context["activities"]] == [f"sync_{log.pk}"]
+        assert "Object synced to HubSpot successfully" in response.content.decode()
+
+
+@pytest.mark.django_db
 def test_hubspot_logs_view_specific_synced_object(logged_in_organizer_client, organizer, event, settings):
     settings.SITE_URL = "https://testserver"
 
