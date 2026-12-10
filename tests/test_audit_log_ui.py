@@ -1,6 +1,9 @@
+from datetime import timedelta
+
 import pytest
 from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
+from django.utils.timezone import now
 from django_scopes import scope
 from eventyay.base.models import Event
 
@@ -104,6 +107,9 @@ def test_sync_activity_paginates_visible_entries_only(
             )
             for _ in range(2)
         )
+        timestamp = now()
+        SyncLog.objects.filter(pk=older.pk).update(created_at=timestamp - timedelta(days=2))
+        SyncLog.objects.filter(pk=newer.pk).update(created_at=timestamp - timedelta(days=1))
         for action in (
             SyncAction.CONNECT,
             SyncAction.DISCONNECT,
@@ -131,6 +137,34 @@ def test_sync_activity_paginates_visible_entries_only(
         assert response.context["paginator"].count == 2
         assert [row["id"] for row in response.context["activities"]] == [f"sync_{log.pk}"]
         assert "Object synced to HubSpot successfully" in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_select_all_sync_activity_preserves_hidden_connection_logs(
+    logged_in_organizer_client, organizer, event, settings
+):
+    settings.SITE_URL = "https://testserver"
+    with scope(organizer=event.organizer):
+        visible, hidden = (
+            SyncLog.objects.create(
+                event=event,
+                action=action,
+                direction=SyncDirection.PUSH,
+                status=SyncStatus.SUCCESS,
+            )
+            for action in (SyncAction.CREATE, SyncAction.TOKEN_REFRESH)
+        )
+
+    url = reverse(
+        "plugins:hubspot:logs",
+        kwargs={"organizer": organizer.slug, "event": event.slug},
+    )
+    response = logged_in_organizer_client.post(f"{url}?type=sync", {"action": "delete", "select_all_pages": "1"})
+    assert response.status_code == 302
+
+    with scope(organizer=event.organizer):
+        assert not SyncLog.objects.filter(pk=visible.pk).exists()
+        assert SyncLog.objects.filter(pk=hidden.pk).exists()
 
 
 @pytest.mark.django_db

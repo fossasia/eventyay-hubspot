@@ -35,9 +35,7 @@ class ActivityLogSequence:
 
     def __init__(self, audit_logs, sync_logs, search_query=None):
         self.audit_logs = audit_logs.order_by("-created_at")
-        self.sync_logs = sync_logs.order_by("-created_at")
-        # Keep the original queryset for the bulk-delete path.
-        self._visible_sync_logs = self.sync_logs.exclude(action__in=_CONNECTION_ACTIONS)
+        self.sync_logs = sync_logs.exclude(action__in=_CONNECTION_ACTIONS).order_by("-created_at")
         self.search_query = search_query
         self._cached_all = None
         self._len = None
@@ -85,7 +83,7 @@ class ActivityLogSequence:
         if self.search_query:
             self._evaluate_all()
             return len(self._cached_all)
-        self._len = self.audit_logs.count() + self._visible_sync_logs.count()
+        self._len = self.audit_logs.count() + self.sync_logs.count()
         return self._len
 
     def count(self):
@@ -168,7 +166,7 @@ class ActivityLogSequence:
             if item:
                 audit_items.append(item)
         sync_items = []
-        for log in self._visible_sync_logs[:limit]:
+        for log in self.sync_logs[:limit]:
             item = self._format_sync_log(log)
             if item:
                 sync_items.append(item)
@@ -199,7 +197,7 @@ class ActivityLogSequence:
             if item:
                 audit_items.append(item)
         sync_items = []
-        for log in self._visible_sync_logs:
+        for log in self.sync_logs:
             item = self._format_sync_log(log)
             if item:
                 sync_items.append(item)
