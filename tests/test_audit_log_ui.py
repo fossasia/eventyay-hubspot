@@ -1,6 +1,9 @@
+from datetime import timedelta
+
 import pytest
 from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
+from django.utils.timezone import now
 from django_scopes import scope
 from eventyay.base.models import Event
 
@@ -86,6 +89,82 @@ def test_hubspot_logs_view_all_entries(logged_in_organizer_client, organizer, ev
     assert response_sett.status_code == 200
     assert "Field mapping settings were updated" in response_sett.content.decode()
     assert response_sett.content.decode().count('<td class="text-muted">') == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("filter_type", [None, "sync"])
+def test_sync_activity_paginates_visible_entries_only(
+    logged_in_organizer_client, organizer, event, settings, filter_type
+):
+    settings.SITE_URL = "https://testserver"
+    with scope(organizer=event.organizer):
+        older, newer = (
+            SyncLog.objects.create(
+                event=event,
+                action=SyncAction.CREATE,
+                direction=SyncDirection.PUSH,
+                status=SyncStatus.SUCCESS,
+            )
+            for _ in range(2)
+        )
+        timestamp = now()
+        SyncLog.objects.filter(pk=older.pk).update(created_at=timestamp - timedelta(days=2))
+        SyncLog.objects.filter(pk=newer.pk).update(created_at=timestamp - timedelta(days=1))
+        for action in (
+            SyncAction.CONNECT,
+            SyncAction.DISCONNECT,
+            SyncAction.TOKEN_REFRESH,
+            SyncAction.REFRESH_FAILED,
+        ):
+            SyncLog.objects.create(
+                event=event,
+                action=action,
+                direction=SyncDirection.PUSH,
+                status=SyncStatus.SUCCESS,
+            )
+
+    url = reverse(
+        "plugins:hubspot:logs",
+        kwargs={"organizer": organizer.slug, "event": event.slug},
+    )
+    params = {"page_size": 1}
+    if filter_type:
+        params["type"] = filter_type
+
+    for page_number, log in enumerate((newer, older), start=1):
+        response = logged_in_organizer_client.get(url, {**params, "page": page_number})
+        assert response.status_code == 200
+        assert response.context["paginator"].count == 2
+        assert [row["id"] for row in response.context["activities"]] == [f"sync_{log.pk}"]
+        assert "Object synced to HubSpot successfully" in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_select_all_sync_activity_preserves_hidden_connection_logs(
+    logged_in_organizer_client, organizer, event, settings
+):
+    settings.SITE_URL = "https://testserver"
+    with scope(organizer=event.organizer):
+        visible, hidden = (
+            SyncLog.objects.create(
+                event=event,
+                action=action,
+                direction=SyncDirection.PUSH,
+                status=SyncStatus.SUCCESS,
+            )
+            for action in (SyncAction.CREATE, SyncAction.TOKEN_REFRESH)
+        )
+
+    url = reverse(
+        "plugins:hubspot:logs",
+        kwargs={"organizer": organizer.slug, "event": event.slug},
+    )
+    response = logged_in_organizer_client.post(f"{url}?type=sync", {"action": "delete", "select_all_pages": "1"})
+    assert response.status_code == 302
+
+    with scope(organizer=event.organizer):
+        assert not SyncLog.objects.filter(pk=visible.pk).exists()
+        assert SyncLog.objects.filter(pk=hidden.pk).exists()
 
 
 @pytest.mark.django_db

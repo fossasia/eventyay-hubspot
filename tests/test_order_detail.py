@@ -3,6 +3,7 @@ from unittest import mock
 
 import pytest
 from django.contrib.contenttypes.models import ContentType
+from django.contrib.sessions.middleware import SessionMiddleware
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scopes_disabled
@@ -26,22 +27,22 @@ def disable_scopes():
         yield
 
 
-@pytest.mark.django_db
-def test_order_info_not_connected(client, event, order, organizer):
-    class DummyRequest:
-        def __init__(self):
-            self.user = mock.Mock()
-            self.user.has_event_permission.return_value = True
-            self.event = event
-            self.organizer = organizer
-            self.META = {}
-            self.resolver_match = mock.Mock()
-            self.resolver_match.namespaces = []
-            self.path = ""
-            self.path_info = ""
+@pytest.fixture
+def order_info_request(rf, event, organizer):
+    request = rf.get("/")
+    SessionMiddleware(lambda request: None).process_request(request)
+    request.user = mock.Mock()
+    request.user.has_event_permission.return_value = True
+    request.user.has_active_staff_session.return_value = False
+    request.event = event
+    request.organizer = organizer
+    request.resolver_match = mock.Mock(namespaces=[])
+    return request
 
-    req = DummyRequest()
-    html = control_order_info(event, req, order)
+
+@pytest.mark.django_db
+def test_order_info_not_connected(order_info_request, event, order):
+    html = control_order_info(event, order_info_request, order)
 
     assert "HubSpot is not connected for this event." in html
     assert "Not synced yet" in html
@@ -49,7 +50,7 @@ def test_order_info_not_connected(client, event, order, organizer):
 
 
 @pytest.mark.django_db
-def test_order_info_synced(client, event, order, organizer):
+def test_order_info_synced(order_info_request, event, order):
     HubSpotEventSettings.objects.create(event=event, sync_enabled=True)
     HubSpotOAuthToken.objects.create(
         event=event,
@@ -73,20 +74,7 @@ def test_order_info_synced(client, event, order, organizer):
         status=SyncStatus.SUCCESS,
     )
 
-    class DummyRequest:
-        def __init__(self):
-            self.user = mock.Mock()
-            self.user.has_event_permission.return_value = True
-            self.event = event
-            self.organizer = organizer
-            self.META = {}
-            self.resolver_match = mock.Mock()
-            self.resolver_match.namespaces = []
-            self.path = ""
-            self.path_info = ""
-
-    req = DummyRequest()
-    html = control_order_info(event, req, order)
+    html = control_order_info(event, order_info_request, order)
 
     assert "Synced" in html
     assert "HubSpot is not connected" not in html
@@ -94,7 +82,7 @@ def test_order_info_synced(client, event, order, organizer):
 
 
 @pytest.mark.django_db
-def test_order_info_failed(client, event, order, organizer):
+def test_order_info_failed(order_info_request, event, order):
     HubSpotEventSettings.objects.create(event=event, sync_enabled=True)
     HubSpotOAuthToken.objects.create(
         event=event,
@@ -117,26 +105,13 @@ def test_order_info_failed(client, event, order, organizer):
         status=SyncStatus.FAILED,
     )
 
-    class DummyRequest:
-        def __init__(self):
-            self.user = mock.Mock()
-            self.user.has_event_permission.return_value = True
-            self.event = event
-            self.organizer = organizer
-            self.META = {}
-            self.resolver_match = mock.Mock()
-            self.resolver_match.namespaces = []
-            self.path = ""
-            self.path_info = ""
-
-    req = DummyRequest()
-    html = control_order_info(event, req, order)
+    html = control_order_info(event, order_info_request, order)
 
     assert "Failed" in html
 
 
 @pytest.mark.django_db
-def test_order_info_pending_no_mapping(client, event, order, organizer):
+def test_order_info_pending_no_mapping(order_info_request, event, order):
     HubSpotEventSettings.objects.create(event=event, sync_enabled=True)
     HubSpotOAuthToken.objects.create(
         event=event,
@@ -155,20 +130,7 @@ def test_order_info_pending_no_mapping(client, event, order, organizer):
         },
     )
 
-    class DummyRequest:
-        def __init__(self):
-            self.user = mock.Mock()
-            self.user.has_event_permission.return_value = True
-            self.event = event
-            self.organizer = organizer
-            self.META = {}
-            self.resolver_match = mock.Mock()
-            self.resolver_match.namespaces = []
-            self.path = ""
-            self.path_info = ""
-
-    req = DummyRequest()
-    html = control_order_info(event, req, order)
+    html = control_order_info(event, order_info_request, order)
 
     assert "Waiting to sync" in html
 

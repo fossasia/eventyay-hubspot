@@ -9,6 +9,9 @@ from django.utils.timezone import make_aware
 from django.utils.translation import gettext_lazy as _
 
 
+_CONNECTION_ACTIONS = ("connect", "disconnect", "token_refresh", "refresh_failed")
+
+
 @lru_cache(maxsize=1)
 def _get_fernet() -> Fernet:
     key = base64.urlsafe_b64encode(hashlib.sha256(settings.SECRET_KEY.encode()).digest())
@@ -32,7 +35,7 @@ class ActivityLogSequence:
 
     def __init__(self, audit_logs, sync_logs, search_query=None):
         self.audit_logs = audit_logs.order_by("-created_at")
-        self.sync_logs = sync_logs.order_by("-created_at")
+        self.sync_logs = sync_logs.exclude(action__in=_CONNECTION_ACTIONS).order_by("-created_at")
         self.search_query = search_query
         self._cached_all = None
         self._len = None
@@ -100,12 +103,7 @@ class ActivityLogSequence:
         return iter(self._cached_all)
 
     def _format_audit_log(self, log):
-        if log.action in [
-            "connect",
-            "disconnect",
-            "token_refresh",
-            "refresh_failed",
-        ]:
+        if log.action in _CONNECTION_ACTIONS:
             return None
 
         text, type_ = self.AUDIT_ACTION_MAP.get(log.action, (log.action, "settings"))
@@ -122,12 +120,7 @@ class ActivityLogSequence:
 
     def _format_sync_log(self, log):
         # Skip actions that are already recorded in AuditLog (like connect, token refresh)
-        if log.action in [
-            "connect",
-            "disconnect",
-            "token_refresh",
-            "refresh_failed",
-        ]:
+        if log.action in _CONNECTION_ACTIONS:
             return None
 
         obj_name = "Object"
@@ -217,15 +210,8 @@ class ActivityLogSequence:
 def get_hubspot_activity_logs(event, filter_type=None, date_from=None, date_to=None, search_query=None):
     from .models import AuditLog, SyncLog
 
-    connection_actions = [
-        "connect",
-        "disconnect",
-        "token_refresh",
-        "refresh_failed",
-    ]
-
     if filter_type in [None, "settings"]:
-        audit_logs = AuditLog.objects.filter(event=event).exclude(action__in=connection_actions)
+        audit_logs = AuditLog.objects.filter(event=event).exclude(action__in=_CONNECTION_ACTIONS)
         if date_from:
             dt_from = make_aware(datetime.combine(date_from, time.min))
             audit_logs = audit_logs.filter(created_at__gte=dt_from)
