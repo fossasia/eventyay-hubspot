@@ -190,3 +190,31 @@ def test_no_conflict_for_custom_on_different_fields(organizer, event, org_defaul
     with scope(organizer=organizer):
         ev_settings = HubSpotEventSettings.objects.get(event=event)
         assert not ev_settings.has_mapping_conflict
+
+
+@pytest.mark.django_db
+def test_inactive_duplicate_mapping_does_not_conflict(organizer, event, org_default_mapping):
+    _connect_event(event)
+
+    with scope(organizer=organizer):
+        from django.contrib.contenttypes.models import ContentType
+        from eventyay.base.models import Order
+
+        content_type = ContentType.objects.get_for_model(Order)
+        ObjectTypeMapping.objects.create(event=event, eventyay_object_type="order", hubspot_object_type="contacts")
+        HubSpotFieldMapping.objects.create(
+            event=event,
+            content_type=content_type,
+            eventyay_field="email",
+            hubspot_object_type="contacts",
+            hubspot_property="alternate_email",
+            sync_mode=SyncMode.IDENTIFIER,
+            source="custom",
+            is_active=False,
+        )
+
+    apply_default_mappings_to_all_events(organizer)
+
+    with scope(organizer=organizer):
+        ev_settings = HubSpotEventSettings.objects.get(event=event)
+        assert not ev_settings.has_mapping_conflict
