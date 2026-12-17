@@ -151,8 +151,11 @@ class ActivityLogSequence:
             elif log.object_mapping.content_type:
                 obj_name = log.object_mapping.content_type.name.title()
 
-        message_template = self.SYNC_STATUS_MESSAGES.get(log.status, _("%(obj_name)s sync is pending"))
-        text = message_template % {"obj_name": obj_name}
+        if log.action == "dismiss":
+            text = _("%(obj_name)s sync error was dismissed") % {"obj_name": obj_name}
+        else:
+            message_template = self.SYNC_STATUS_MESSAGES.get(log.status, _("%(obj_name)s sync is pending"))
+            text = message_template % {"obj_name": obj_name}
 
         if self.search_query and self.search_query.lower() not in str(text).lower():
             return None
