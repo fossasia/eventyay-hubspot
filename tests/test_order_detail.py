@@ -26,22 +26,28 @@ def disable_scopes():
         yield
 
 
-@pytest.mark.django_db
-def test_order_info_not_connected(client, event, order, organizer):
+@pytest.fixture
+def dummy_request(client, event, organizer):
     class DummyRequest:
         def __init__(self):
             self.user = mock.Mock()
             self.user.has_event_permission.return_value = True
+            self.user.has_active_staff_session.return_value = False
             self.event = event
             self.organizer = organizer
+            self.session = client.session
             self.META = {}
             self.resolver_match = mock.Mock()
             self.resolver_match.namespaces = []
             self.path = ""
             self.path_info = ""
 
-    req = DummyRequest()
-    html = control_order_info(event, req, order)
+    return DummyRequest()
+
+
+@pytest.mark.django_db
+def test_order_info_not_connected(dummy_request, event, order):
+    html = control_order_info(event, dummy_request, order)
 
     assert "HubSpot is not connected for this event." in html
     assert "Not synced yet" in html
@@ -49,7 +55,7 @@ def test_order_info_not_connected(client, event, order, organizer):
 
 
 @pytest.mark.django_db
-def test_order_info_synced(client, event, order, organizer):
+def test_order_info_synced(dummy_request, event, order):
     HubSpotEventSettings.objects.create(event=event, sync_enabled=True)
     HubSpotOAuthToken.objects.create(
         event=event,
@@ -73,20 +79,7 @@ def test_order_info_synced(client, event, order, organizer):
         status=SyncStatus.SUCCESS,
     )
 
-    class DummyRequest:
-        def __init__(self):
-            self.user = mock.Mock()
-            self.user.has_event_permission.return_value = True
-            self.event = event
-            self.organizer = organizer
-            self.META = {}
-            self.resolver_match = mock.Mock()
-            self.resolver_match.namespaces = []
-            self.path = ""
-            self.path_info = ""
-
-    req = DummyRequest()
-    html = control_order_info(event, req, order)
+    html = control_order_info(event, dummy_request, order)
 
     assert "Synced" in html
     assert "HubSpot is not connected" not in html
@@ -94,7 +87,7 @@ def test_order_info_synced(client, event, order, organizer):
 
 
 @pytest.mark.django_db
-def test_order_info_failed(client, event, order, organizer):
+def test_order_info_failed(dummy_request, event, order):
     HubSpotEventSettings.objects.create(event=event, sync_enabled=True)
     HubSpotOAuthToken.objects.create(
         event=event,
@@ -117,26 +110,13 @@ def test_order_info_failed(client, event, order, organizer):
         status=SyncStatus.FAILED,
     )
 
-    class DummyRequest:
-        def __init__(self):
-            self.user = mock.Mock()
-            self.user.has_event_permission.return_value = True
-            self.event = event
-            self.organizer = organizer
-            self.META = {}
-            self.resolver_match = mock.Mock()
-            self.resolver_match.namespaces = []
-            self.path = ""
-            self.path_info = ""
-
-    req = DummyRequest()
-    html = control_order_info(event, req, order)
+    html = control_order_info(event, dummy_request, order)
 
     assert "Failed" in html
 
 
 @pytest.mark.django_db
-def test_order_info_pending_no_mapping(client, event, order, organizer):
+def test_order_info_pending_no_mapping(dummy_request, event, order):
     HubSpotEventSettings.objects.create(event=event, sync_enabled=True)
     HubSpotOAuthToken.objects.create(
         event=event,
@@ -155,20 +135,7 @@ def test_order_info_pending_no_mapping(client, event, order, organizer):
         },
     )
 
-    class DummyRequest:
-        def __init__(self):
-            self.user = mock.Mock()
-            self.user.has_event_permission.return_value = True
-            self.event = event
-            self.organizer = organizer
-            self.META = {}
-            self.resolver_match = mock.Mock()
-            self.resolver_match.namespaces = []
-            self.path = ""
-            self.path_info = ""
-
-    req = DummyRequest()
-    html = control_order_info(event, req, order)
+    html = control_order_info(event, dummy_request, order)
 
     assert "Waiting to sync" in html
 
