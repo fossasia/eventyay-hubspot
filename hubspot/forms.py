@@ -284,6 +284,12 @@ class BaseHubSpotFieldMappingFormSet(forms.BaseModelFormSet):
             if self.can_delete and self._should_delete_form(form):
                 continue
 
+            # Inactive rows are ignored by sync and by the conflict check, so
+            # they must not count as duplicates (or as an identifier) here.
+            # Otherwise a duplicate mapping can never be deactivated.
+            if not form.cleaned_data.get("is_active"):
+                continue
+
             sync_mode = form.cleaned_data.get("sync_mode")
             if sync_mode == SyncMode.IDENTIFIER:
                 identifier_count += 1

@@ -706,6 +706,9 @@ class EventHubSpotFieldMappingView(EventPermissionRequiredMixin, TemplateView):
 
         identifier_forms = []
         for idx, form in enumerate(context["formset"]):
+            # Inactive rows don't take part in sync, so they can't conflict either.
+            if not form.instance.is_active:
+                continue
             if form.instance.sync_mode == SyncMode.IDENTIFIER or form.initial.get("sync_mode") == SyncMode.IDENTIFIER:
                 identifier_forms.append(
                     {

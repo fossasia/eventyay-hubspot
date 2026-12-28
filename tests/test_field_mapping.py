@@ -6,7 +6,7 @@ from django.urls import reverse
 from django_scopes import scope, scopes_disabled
 from eventyay.base.models import Order
 
-from hubspot.models import HubSpotFieldMapping, ObjectTypeMapping, SyncMode
+from hubspot.models import HubSpotEventSettings, HubSpotFieldMapping, ObjectTypeMapping, SyncMode
 
 
 @pytest.fixture(autouse=True)
@@ -139,6 +139,57 @@ def test_multiple_identifiers_blocks_save(logged_in_organizer_client, mapping_ur
 
     with scope(organizer=organizer):
         assert HubSpotFieldMapping.objects.filter(event=event).count() == 0
+
+
+@pytest.mark.django_db
+def test_deactivating_duplicate_mapping_saves_and_clears_conflict(
+    logged_in_organizer_client, mapping_url, organizer, event, mapping, order_content_type, settings
+):
+    settings.SITE_URL = "https://testserver"
+    with scope(organizer=organizer):
+        HubSpotEventSettings.objects.create(event=event, sync_enabled=True, has_mapping_conflict=True)
+        identifier = HubSpotFieldMapping.objects.create(
+            event=event,
+            content_type=order_content_type,
+            eventyay_field="code",
+            hubspot_object_type="deals",
+            hubspot_property="dealname",
+            sync_mode=SyncMode.IDENTIFIER,
+            source="custom",
+            is_active=True,
+        )
+        duplicate = HubSpotFieldMapping.objects.create(
+            event=event,
+            content_type=order_content_type,
+            eventyay_field="total",
+            hubspot_object_type="deals",
+            hubspot_property="dealname",
+            sync_mode=SyncMode.OVERWRITE,
+            source="custom",
+            is_active=True,
+        )
+
+    data = {
+        "form-TOTAL_FORMS": "2",
+        "form-INITIAL_FORMS": "2",
+        "form-0-id": str(identifier.pk),
+        "form-0-eventyay_field": "code",
+        "form-0-hubspot_property": "dealname",
+        "form-0-sync_mode": SyncMode.IDENTIFIER,
+        "form-0-is_active": "on",
+        "form-1-id": str(duplicate.pk),
+        "form-1-eventyay_field": "total",
+        "form-1-hubspot_property": "dealname",
+        "form-1-sync_mode": SyncMode.OVERWRITE,
+        # is_active is left out on purpose: the duplicate is being deactivated.
+    }
+    response = logged_in_organizer_client.post(mapping_url, data)
+    assert response.status_code == 302
+
+    with scope(organizer=organizer):
+        duplicate.refresh_from_db()
+        assert duplicate.is_active is False
+        assert HubSpotEventSettings.objects.get(event=event).has_mapping_conflict is False
 
 
 @pytest.mark.django_db

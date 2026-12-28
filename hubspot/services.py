@@ -507,6 +507,8 @@ def _check_event_mapping_conflicts(event_mappings):
     # Group by (content_type_id, hubspot_object_type)
     groups = defaultdict(list)
     for m in event_mappings:
+        if not m.is_active:
+            continue
         groups[(m.content_type_id, m.hubspot_object_type)].append(m)
 
     for mappings in groups.values():

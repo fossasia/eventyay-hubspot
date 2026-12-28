@@ -1,4 +1,6 @@
 from django.contrib import admin
+from django_scopes import scopes_disabled
+from eventyay.base.models import Event
 
 from .models import (
     AuditLog,
@@ -11,6 +13,7 @@ from .models import (
     OrganizerDefaultObjectTypeMapping,
     SyncLog,
 )
+from .services import check_and_clear_mapping_conflict
 
 
 @admin.register(HubSpotEventSettings)
@@ -64,6 +67,33 @@ class HubSpotFieldMappingAdmin(admin.ModelAdmin):
     )
     search_fields = ("event__name", "eventyay_field", "hubspot_property")
     readonly_fields = ("created_at", "updated_at")
+
+    def save_model(self, request, obj, form, change):
+        previous_event_id = None
+        if change and obj.pk:
+            with scopes_disabled():
+                previous_event_id = (
+                    HubSpotFieldMapping.objects.filter(pk=obj.pk).values_list("event_id", flat=True).first()
+                )
+        super().save_model(request, obj, form, change)
+        # Admin edits bypass the mapping form, so refresh the conflict flag here.
+        check_and_clear_mapping_conflict(obj.event)
+        if previous_event_id and previous_event_id != obj.event_id:
+            with scopes_disabled():
+                previous_event = Event.objects.filter(pk=previous_event_id).first()
+            if previous_event is not None:
+                check_and_clear_mapping_conflict(previous_event)
+
+    def delete_model(self, request, obj):
+        event = obj.event
+        super().delete_model(request, obj)
+        check_and_clear_mapping_conflict(event)
+
+    def delete_queryset(self, request, queryset):
+        events = {mapping.event for mapping in queryset.select_related("event")}
+        super().delete_queryset(request, queryset)
+        for event in events:
+            check_and_clear_mapping_conflict(event)
 
 
 @admin.register(SyncLog)
