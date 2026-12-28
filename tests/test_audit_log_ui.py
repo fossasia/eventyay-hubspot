@@ -271,3 +271,30 @@ def test_hubspot_logs_view_auto_sync_actions(logged_in_organizer_client, organiz
 
     assert "Automatic sync was enabled" in content
     assert "Automatic sync was disabled" in content
+
+
+@pytest.mark.django_db
+def test_hubspot_logs_view_dismissed_sync_is_not_shown_as_success(
+    logged_in_organizer_client, organizer, event, settings
+):
+    settings.SITE_URL = "https://testserver"
+
+    with scope(organizer=event.organizer):
+        SyncLog.objects.create(
+            event=event,
+            action=SyncAction.DISMISS,
+            direction=SyncDirection.PUSH,
+            status=SyncStatus.SUCCESS,
+        )
+
+    url = reverse(
+        "plugins:hubspot:logs",
+        kwargs={"organizer": organizer.slug, "event": event.slug},
+    )
+
+    response = logged_in_organizer_client.get(url)
+    assert response.status_code == 200
+    content = response.content.decode()
+
+    assert "sync error was dismissed" in content
+    assert "synced to HubSpot successfully" not in content
